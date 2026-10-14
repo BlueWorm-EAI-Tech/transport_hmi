@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: transport_hmi-*
+          path: artifacts
+      - name: Package platform binaries
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          mkdir -p dist
+          shopt -s nullglob
+          sources=(artifacts/transport_hmi-*)
+          if (( ${#sources[@]} == 0 )); then
+            echo "No build artifacts found" >&2
+            exit 1
+          fi
+          for source in "${sources[@]}"; do
+            test -d "${source}"
+            target="${source#artifacts/transport_hmi-}"
+            test -s "${source}/OFL.txt"
+            test -s "${source}/FONT-NOTICE.md"
+            test -s "${source}/README.md"
+            test -s "${source}/docs/wifi_communication_protocol.md"
+            if [[ -f "${source}/transport_hmi.exe" ]]; then
+              test -s "${source}/transport_hmi.exe"
+              (cd "${source}" && zip -qr "${GITHUB_WORKSPACE}/dist/transport_hmi-${version}-${target}.zip" transport_hmi.exe OFL.txt FONT-NOTICE.md README.md docs)
+            else
+              test -s "${source}/transport_hmi"
+              chmod 755 "${source}/transport_hmi"
+              tar -czf "dist/transport_hmi-${version}-${target}.tar.gz" -C "${source}" transport_hmi OFL.txt FONT-NOTICE.md README.md docs
+            fi
+          done
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* --verify-tag --title "${TAG}" --generate-notes
+          fi
