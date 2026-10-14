@@ -1,0 +1,14 @@
+[package]
+name = "transport_hmi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "搬运机器人 控制端"
+
+[dependencies]
+eframe = { version = "=0.36.2", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+tokio = { version = "=1.53.3", features = ["rt", "net", "time", "io-util", "macros", "sync"] }
+
+[profile.release]
+strip = true
+lto = "thin"
