@@ -1,6 +1,8 @@
 use std::{fmt, time::Duration};
 
 pub const HEARTBEAT: u8 = 0xF0;
+/// 机器人任务执行中的进展反馈命令码, 仅由机器人上报.
+pub const PROGRESS: u8 = 0x02;
 pub const HEARTBEAT_PERIOD: Duration = Duration::from_secs(1);
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(1);
 pub const RECEIVE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -10,85 +12,31 @@ pub const SEND_INTERVAL: Duration = Duration::from_millis(50);
 #[repr(u8)]
 pub enum Command {
     Start = 0x01,
-    MoveBox = 0x02,
-    PlateLanded = 0x03,
-    PlaceBox = 0x04,
-    ReturnToPlate = 0x05,
-    PlateRaised = 0x06,
-    ReturnToVehicle = 0x07,
-    Finish = 0x08,
-    Park = 0x09,
-    ReleaseParking = 0x0A,
     Pause = 0x0B,
     Resume = 0x0C,
     Stop = 0x0D,
 }
 
 impl Command {
-    pub const WORKFLOW: [Self; 10] = [
-        Self::Start,
-        Self::ReleaseParking,
-        Self::MoveBox,
-        Self::PlateLanded,
-        Self::PlaceBox,
-        Self::ReturnToPlate,
-        Self::PlateRaised,
-        Self::ReturnToVehicle,
-        Self::Park,
-        Self::Finish,
-    ];
-
     pub fn code(self) -> u8 {
-        match self {
-            Self::Start => 0x01,
-            Self::MoveBox => 0x02,
-            Self::PlateLanded => 0x03,
-            Self::PlaceBox => 0x04,
-            Self::ReturnToPlate => 0x05,
-            Self::PlateRaised => 0x06,
-            Self::ReturnToVehicle => 0x07,
-            Self::Finish => 0x08,
-            Self::Park => 0x09,
-            Self::ReleaseParking => 0x0A,
-            Self::Pause => 0x0B,
-            Self::Resume => 0x0C,
-            Self::Stop => 0x0D,
-        }
+        self as u8
     }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Start => "开始任务",
-            Self::MoveBox => "搬箱到液压板",
-            Self::PlateLanded => "液压板已落地",
-            Self::PlaceBox => "放箱到接驳机器人",
-            Self::ReturnToPlate => "返回液压板",
-            Self::PlateRaised => "液压板已升到车厢",
-            Self::ReturnToVehicle => "返回车厢",
-            Self::Finish => "任务结束",
-            Self::Park => "驻车锁止",
-            Self::ReleaseParking => "解除驻车",
             Self::Pause => "暂停",
             Self::Resume => "继续",
-            Self::Stop => "停止作业",
+            Self::Stop => "停止",
         }
     }
 
     pub fn description(self) -> &'static str {
         match self {
-            Self::Start => "请求机器人开始新任务",
-            Self::MoveBox => "请求搬箱到液压板",
-            Self::PlateLanded => "确认液压板已落地后发送",
-            Self::PlaceBox => "请求放箱到接驳机器人",
-            Self::ReturnToPlate => "请求返回液压板",
-            Self::PlateRaised => "确认液压板已升到车厢后发送",
-            Self::ReturnToVehicle => "请求返回车厢",
-            Self::Finish => "请求结束本轮任务",
-            Self::Park => "请求降低滑台并驻车锁止",
-            Self::ReleaseParking => "请求解除驻车, 机器人可能移动",
-            Self::Pause => "请求暂停当前作业",
-            Self::Resume => "请求继续已暂停的作业",
-            Self::Stop => "发送软件停止请求, 不代替硬件急停",
+            Self::Start => "请求机器人开始四箱搬运作业, 机器人将自主执行整个流程",
+            Self::Pause => "请求机器人暂停当前作业并保持不动",
+            Self::Resume => "请求机器人继续已暂停的作业",
+            Self::Stop => "请求机器人停止并失能, 可被外力推动; 不代替硬件急停",
         }
     }
 

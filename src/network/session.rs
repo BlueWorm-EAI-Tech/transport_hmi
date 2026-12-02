@@ -14,8 +14,8 @@ use super::{Control, notice, transactions::Transactions};
 use crate::{
     model::{Heartbeat, LogKind, SharedState},
     protocol::{
-        Command, Frame, FrameParser, HEARTBEAT, HEARTBEAT_PERIOD, RECEIVE_TIMEOUT, SEND_INTERVAL,
-        command_reply_is_valid, heartbeat_reply_is_valid,
+        Command, Frame, FrameParser, HEARTBEAT, HEARTBEAT_PERIOD, PROGRESS, RECEIVE_TIMEOUT,
+        SEND_INTERVAL, command_reply_is_valid, heartbeat_reply_is_valid,
     },
 };
 
@@ -116,22 +116,37 @@ pub(super) async fn run(
                 }
                 for frame in frames {
                     shared.log(LogKind::Rx, format!("CMD={:02X} STATE={:02X} SEQ={} | {frame}", frame.command, frame.state, frame.sequence));
-                    let accepted = if frame.command == HEARTBEAT && heartbeat_reply_is_valid(frame.state) {
-                        if let Some(index) = heartbeats.iter().position(|(seq, _)| *seq == frame.sequence) {
-                            if let Some((_, sent_at)) = heartbeats.remove(index) {
-                                shared.update(|state| state.heartbeat = Some(Heartbeat {
-                                    state: frame.state, received_at: Instant::now(), rtt: sent_at.elapsed(),
-                                }));
-                                true
-                            } else { false }
-                        } else { false }
-                    } else if frame.command != HEARTBEAT && command_reply_is_valid(frame.state) {
-                        transactions.reply(frame, shared)
-                    } else { false };
-                    if accepted {
-                        last_reply = Instant::now();
-                    } else {
-                        shared.log(LogKind::Warning, "忽略无对应在途请求或状态无效的回复");
+                    last_reply = Instant::now();
+                    if frame.command == HEARTBEAT {
+                        if !heartbeat_reply_is_valid(frame.state) {
+                            shared.log(LogKind::Warning, format!("忽略状态无效的心跳反馈: STATE=0x{:02X}", frame.state));
+                            continue;
+                        }
+                        let rtt = heartbeats
+                            .iter()
+                            .position(|(seq, _)| *seq == frame.sequence)
+                            .and_then(|index| heartbeats.remove(index))
+                            .map(|(_, sent_at)| sent_at.elapsed());
+                        shared.update(|state| {
+                            state.heartbeat = Some(Heartbeat {
+                                state: frame.state,
+                                received_at: Instant::now(),
+                                rtt,
+                            });
+                            state.observe_heartbeat(frame.state);
+                        });
+                    } else if frame.command == PROGRESS {
+                        if !command_reply_is_valid(frame.state) {
+                            shared.log(LogKind::Warning, format!("忽略状态无效的执行反馈: STATE=0x{:02X}", frame.state));
+                            continue;
+                        }
+                        if frame.state == 0x03 {
+                            shared.update(|state| state.observe_executing());
+                        }
+                    } else if !command_reply_is_valid(frame.state) {
+                        shared.log(LogKind::Warning, format!("忽略状态无效的回复: CMD=0x{:02X} STATE=0x{:02X}", frame.command, frame.state));
+                    } else if !transactions.reply(frame, shared) {
+                        shared.log(LogKind::Warning, format!("忽略无对应在途请求的回复: CMD=0x{:02X} SEQ={}", frame.command, frame.sequence));
                     }
                 }
             }

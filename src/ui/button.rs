@@ -31,11 +31,6 @@ impl<'a> Button<'a> {
         }
     }
 
-    pub fn wrap(mut self) -> Self {
-        self.native = self.native.wrap();
-        self
-    }
-
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self.native = self.native.selected(selected);

@@ -5,7 +5,7 @@ use super::{
     theme,
 };
 use crate::{
-    model::{CommandProgress, CommandStage, LinkState, LogKind, Snapshot},
+    model::{CommandProgress, CommandStage, LinkState, LogKind, Snapshot, TaskPhase},
     protocol::{Command, RECEIVE_TIMEOUT, status_name},
 };
 
@@ -103,11 +103,14 @@ pub fn connection_info(
             let device = snapshot.heartbeat.as_ref().map_or_else(
                 || "等待有效心跳".to_owned(),
                 |beat| {
+                    let rtt = beat.rtt.map_or_else(
+                        || "主动上报".to_owned(),
+                        |rtt| format!("{}ms", rtt.as_millis()),
+                    );
                     format!(
-                        "{} | 心跳 {:.1}s | {}ms",
+                        "{} | 心跳 {:.1}s | {rtt}",
                         status_name(beat.state),
                         beat.received_at.elapsed().as_secs_f32(),
-                        beat.rtt.as_millis()
                     )
                 },
             );
@@ -144,6 +147,8 @@ fn status(ui: &mut Ui, snapshot: &Snapshot) {
             let age = beat.received_at.elapsed();
             let color = if age >= RECEIVE_TIMEOUT || beat.state == 0x45 {
                 theme::ERROR
+            } else if beat.state == 0x02 {
+                theme::WARNING
             } else {
                 theme::ACCENT
             };
@@ -153,25 +158,30 @@ fn status(ui: &mut Ui, snapshot: &Snapshot) {
                     .color(color),
             );
             ui.label(format!("心跳新鲜度: {:.1}s", age.as_secs_f32()));
-            ui.label(format!("心跳往返: {}ms", beat.rtt.as_millis()));
+            if let Some(rtt) = beat.rtt {
+                ui.label(format!("心跳往返: {}ms", rtt.as_millis()));
+            } else {
+                ui.label(
+                    RichText::new("当前心跳为机器人主动上报")
+                        .small()
+                        .color(theme::MUTED),
+                );
+            }
         } else {
             ui.label(RichText::new("等待有效心跳").color(theme::WARNING));
         }
         ui.separator();
         ui.label(RichText::new("作业阶段 (本端推断)").color(theme::MUTED));
         ui.label(snapshot.phase.name());
-        if snapshot.paused {
-            ui.label(RichText::new("已收到暂停反馈").color(theme::WARNING));
-        }
         ui.label(
-            RichText::new("阶段由本端命令反馈推断, 不是真实位置遥测.")
+            RichText::new(snapshot.phase.guidance())
                 .small()
                 .color(theme::MUTED),
         );
     });
 }
 
-pub fn workflow(ui: &mut Ui, snapshot: &Snapshot, error: Option<&str>) -> Option<Command> {
+pub fn task_control(ui: &mut Ui, snapshot: &Snapshot, error: Option<&str>) -> Option<Command> {
     let (message, color) = if let Some(error) = error {
         (error, theme::ERROR)
     } else if snapshot.session_id().is_none() {
@@ -182,128 +192,92 @@ pub fn workflow(ui: &mut Ui, snapshot: &Snapshot, error: Option<&str>) -> Option
         .is_some_and(|beat| beat.received_at.elapsed() < RECEIVE_TIMEOUT)
     {
         ("等待新鲜有效的心跳, 普通操作暂不可用.", theme::WARNING)
-    } else if !snapshot.pending.is_empty() {
-        ("等待当前请求反馈, 暂停和软件停止仍可使用.", theme::WARNING)
     } else {
-        ("按现场条件逐步操作, 不自动推进作业.", theme::MUTED)
+        (snapshot.phase.guidance(), theme::MUTED)
     };
     ui.add(egui::Label::new(RichText::new(message).small().color(color)).truncate())
         .on_hover_text(message);
 
-    let note_height = ui.text_style_height(&egui::TextStyle::Small);
-    let available = egui::vec2(
-        ui.available_width(),
-        (ui.available_height() - note_height - ui.spacing().item_spacing.y).max(0.0),
-    );
-    let Some(grid) = workflow_grid(ui, available) else {
-        ui.label(
-            RichText::new("空间不足以完整显示作业按钮. 请扩大窗口或降低界面缩放.")
-                .color(theme::WARNING),
-        );
-        return None;
-    };
     let mut selected = None;
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding.y = grid.padding_y;
-        for (commands, labels) in Command::WORKFLOW
-            .chunks(grid.columns)
-            .zip(grid.labels.chunks(grid.columns))
-        {
-            ui.horizontal(|ui| {
-                for (&command, label) in commands.iter().zip(labels) {
-                    let response = ui
-                        .add_enabled_ui(snapshot.can_send(command), |ui| {
-                            ui.add_sized(grid.button_size, Button::new(label.clone()).wrap())
-                        })
-                        .inner;
-                    if response.clicked() {
-                        selected = Some(command);
-                    }
-                }
-            });
+    theme::card().show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("任务状态");
+            ui.label(
+                RichText::new("CMD=0x01 自主流程")
+                    .small()
+                    .color(theme::MUTED),
+            );
+        });
+        let color = match snapshot.phase {
+            TaskPhase::Running => theme::ACCENT,
+            TaskPhase::Paused | TaskPhase::Completed => theme::WARNING,
+            TaskPhase::NeedsStart | TaskPhase::Stopped => theme::MUTED,
+        };
+        ui.label(RichText::new(snapshot.phase.name()).heading().color(color));
+        if let Some(elapsed) = snapshot.task_elapsed() {
+            let label = if snapshot.phase == TaskPhase::Completed {
+                "任务耗时"
+            } else {
+                "已运行"
+            };
+            ui.label(format!("{label}: {:.1}s", elapsed.as_secs_f32()));
         }
-    });
-    ui.add(
-        egui::Label::new(
-            RichText::new("液压板需现场确认. 0x03 / 0x06 只发送通知.")
+        if let Some(activity) = snapshot.last_activity {
+            ui.label(
+                RichText::new(format!(
+                    "最后执行反馈: {:.1}s 前",
+                    activity.elapsed().as_secs_f32()
+                ))
                 .small()
                 .color(theme::MUTED),
-        )
-        .truncate(),
-    );
+            );
+        }
+        if let Some(beat) = &snapshot.heartbeat {
+            ui.label(
+                RichText::new(format!(
+                    "设备状态: {} (0x{:02X})",
+                    status_name(beat.state),
+                    beat.state
+                ))
+                .small()
+                .color(theme::MUTED),
+            );
+        }
+        ui.separator();
+        ui.label(
+            RichText::new("开始任务 -> 机器人自主搬运四箱 -> 执行完成 -> 发送停止")
+                .small()
+                .color(theme::MUTED),
+        );
+        let width = ui.available_width().min(420.0);
+        let wrap = width - 2.0 * ui.spacing().button_padding.x - 2.0;
+        if ui
+            .add_enabled_ui(snapshot.can_send(Command::Start), |ui| {
+                ui.add_sized(
+                    [width, 84.0],
+                    Button::new(button::command_label(Command::Start, wrap)).tone(Tone::Primary),
+                )
+            })
+            .inner
+            .clicked()
+        {
+            selected = Some(Command::Start);
+        }
+        ui.label(
+            RichText::new("机器人完成流程后需发送停止才会失能; 停止后再次作业必须重新开始任务.")
+                .small()
+                .color(theme::MUTED),
+        );
+    });
     selected
 }
 
-struct WorkflowGrid {
-    columns: usize,
-    button_size: egui::Vec2,
-    padding_y: f32,
-    labels: Vec<egui::text::LayoutJob>,
-}
-
-pub fn zoom_limit(ui: &Ui, native_size: egui::Vec2) -> f32 {
-    let small = ui.text_style_height(&egui::TextStyle::Small);
-    let fits = |scale: f32| {
-        let size = native_size / scale;
-        let wide = size.x >= 1100.0;
-        let width = size.x - 32.0 - if wide { 320.0 } else { 0.0 };
-        let header = 56.0 + 16.0 + 2.0;
-        let navigation = 56.0 + 16.0 + 2.0;
-        let safety =
-            56.0 + 12.0 + small + 32.0 + 2.0 + if size.x - 32.0 < 600.0 { 68.0 } else { 0.0 };
-        let summary = if wide { 0.0 } else { 3.0 * small + 18.0 };
-        let notes = 2.0 * small + 2.0 * ui.spacing().item_spacing.y;
-        let height = size.y - header - navigation - safety - summary - 32.0 - notes;
-        workflow_grid(ui, egui::vec2(width, height.max(0.0))).is_some()
-    };
-    // 侧栏和列数切换使可用空间不连续, 按百分比逐档检查而非假设单调.
-    (75..=160u8)
-        .rev()
-        .map(|percent| f32::from(percent) / 100.0)
-        .find(|&scale| fits(scale))
-        .unwrap_or(0.75)
-}
-
-fn workflow_grid(ui: &Ui, available: egui::Vec2) -> Option<WorkflowGrid> {
-    let spacing = ui.spacing();
-    let max_columns = if available.x >= 600.0 { 3u8 } else { 2u8 };
-    let count = u8::try_from(Command::WORKFLOW.len()).expect("workflow fits in u8");
-    for padding_y in [spacing.button_padding.y, 6.0, 4.0] {
-        for columns in (2..=max_columns).rev() {
-            let width = (available.x - spacing.item_spacing.x * f32::from(columns - 1))
-                / f32::from(columns);
-            let wrap_width = width - 2.0 * spacing.button_padding.x - 2.0;
-            if wrap_width < 160.0 {
-                continue;
-            }
-            let labels: Vec<_> = Command::WORKFLOW
-                .iter()
-                .map(|command| button::command_label(*command, wrap_width))
-                .collect();
-            let text_height = ui.fonts_mut(|fonts| {
-                labels
-                    .iter()
-                    .map(|label| fonts.layout_job(label.clone()).size().y)
-                    .fold(0.0_f32, f32::max)
-            });
-            let rows = f32::from(count.div_ceil(columns));
-            let height = (text_height + 2.0 * padding_y + 2.0).ceil().max(56.0);
-            if rows * height + (rows - 1.0) * spacing.item_spacing.y <= available.y {
-                return Some(WorkflowGrid {
-                    columns: usize::from(columns),
-                    button_size: egui::vec2(
-                        width,
-                        height
-                            .max(72.0)
-                            .min((available.y - (rows - 1.0) * spacing.item_spacing.y) / rows),
-                    ),
-                    padding_y,
-                    labels,
-                });
-            }
-        }
-    }
-    None
+pub fn zoom_limit(native_size: egui::Vec2) -> f32 {
+    // 侧栏 320 加作业区最小宽度, 以及头部, 导航, 安全区和状态卡的最小高度.
+    let required = egui::vec2(860.0, 680.0);
+    (native_size.x / required.x)
+        .min(native_size.y / required.y)
+        .clamp(0.75, 1.6)
 }
 
 pub fn safety_controls(ui: &mut Ui, snapshot: &Snapshot) -> Option<Command> {
@@ -334,7 +308,7 @@ pub fn safety_controls(ui: &mut Ui, snapshot: &Snapshot) -> Option<Command> {
         selected = Some(Command::Stop);
     }
     ui.label(
-        RichText::new("软件停止不代替硬件急停. 断线后不会自动恢复作业.")
+        RichText::new("软件停止请求机器人失能, 不代替硬件急停. 断线后不会自动恢复作业.")
             .small()
             .color(theme::WARNING),
     );

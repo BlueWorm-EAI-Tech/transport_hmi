@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use crate::{
-    model::{LinkState, LogKind, SharedState, Snapshot, TaskPhase},
+    model::{LinkState, LogKind, SharedState, Snapshot},
     protocol::Command,
 };
 use session::SessionEnd;
@@ -170,8 +170,7 @@ async fn service(
         shared.update(|state| {
             state.link = LinkState::Stopped;
             state.heartbeat = None;
-            state.phase = TaskPhase::NeedsStart;
-            state.paused = false;
+            state.reset_task();
             state.log(LogKind::Info, "服务已停止, 未发送硬件急停或失能指令");
         });
         if *shutdown.borrow() {
@@ -226,10 +225,9 @@ async fn listen(
                 peer,
                 session_id: *generation,
             };
-            state.phase = TaskPhase::NeedsStart;
-            state.paused = false;
             state.heartbeat = None;
             state.notice = None;
+            state.reset_task();
             state.log(
                 LogKind::Info,
                 format!("机器人已连接: {peer}. 等待心跳确认, 不自动恢复作业"),
@@ -248,8 +246,7 @@ async fn listen(
         shared.update(|state| {
             state.link = LinkState::Listening(config.bind);
             state.heartbeat = None;
-            state.phase = TaskPhase::NeedsStart;
-            state.paused = false;
+            state.reset_task();
         });
         match end {
             SessionEnd::StopListener | SessionEnd::Shutdown => return,

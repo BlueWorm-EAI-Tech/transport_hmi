@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use crate::{
-    model::{CommandProgress, CommandStage, LogKind, SharedState, TaskPhase},
+    model::{CommandProgress, CommandStage, LogKind, SharedState},
     protocol::{Command, Frame, REPLY_TIMEOUT},
 };
 
@@ -142,24 +142,14 @@ impl Transactions {
             self.interrupt_where(shared, |_| true);
         }
         shared.update(|state| {
-            if frame.state == 0x02 {
-                state.paused = true;
-            }
-            if succeeded {
-                if command == Command::Resume || command == Command::Stop {
-                    state.paused = false;
+            match stage {
+                CommandStage::Acknowledged | CommandStage::Executing => {
+                    state.on_command_accepted(command);
                 }
-                state.phase.advance(command);
-            } else if matches!(stage, CommandStage::Failed(_)) {
-                if !command.is_control() || command == Command::Stop {
-                    state.phase = TaskPhase::NeedsStart;
-                }
-                state.notice = Some(format!(
-                    "{}失败: {} (0x{:02X}). 状态异常时请软件停止后重新开始任务.",
-                    command.name(),
-                    crate::protocol::status_name(frame.state),
-                    frame.state,
-                ));
+                CommandStage::Paused => state.on_command_paused(),
+                CommandStage::Succeeded(_) => state.on_command_succeeded(command),
+                CommandStage::Failed(code) => state.on_command_failed(command, code),
+                CommandStage::Queued | CommandStage::WaitingReply | CommandStage::Interrupted => {}
             }
             if let Some(progress) = finished {
                 state.finish(progress);

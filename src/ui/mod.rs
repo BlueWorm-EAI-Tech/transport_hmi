@@ -238,7 +238,7 @@ impl HmiApp {
         }
         let error = self.error.as_deref().or(snapshot.notice.as_deref());
         if self.tab == Tab::Controls {
-            if let Some(command) = panels::workflow(ui, snapshot, error) {
+            if let Some(command) = panels::task_control(ui, snapshot, error) {
                 self.choose(command, snapshot);
             }
             return;
@@ -270,7 +270,7 @@ impl eframe::App for HmiApp {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let native_size = ui.max_rect().size() * ui.ctx().zoom_factor();
-        let zoom_limit = panels::zoom_limit(ui, native_size);
+        let zoom_limit = panels::zoom_limit(native_size);
         let zoom = ui.ctx().zoom_factor();
         if !(0.75..=zoom_limit).contains(&zoom) {
             ui.ctx().set_zoom_factor(zoom.clamp(0.75, zoom_limit));
