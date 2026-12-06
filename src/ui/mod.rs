@@ -48,7 +48,7 @@ impl HmiApp {
         Ok(Self {
             bridge: Bridge::new()?,
             listen: "0.0.0.0:9099".into(),
-            peer: "192.168.254.10".into(),
+            peer: "0.0.0.0".into(),
             tab: Tab::Controls,
             confirmation: None,
             stop_service: false,
