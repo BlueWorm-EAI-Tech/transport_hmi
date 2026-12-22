@@ -245,7 +245,7 @@ pub fn task_control(ui: &mut Ui, snapshot: &Snapshot, error: Option<&str>) -> Op
         }
         ui.separator();
         ui.label(
-            RichText::new("开始任务 -> 机器人自主搬运四箱 -> 执行完成 -> 发送停止")
+            RichText::new("开始任务 -> 机器人自主搬运四箱 -> 执行完成 -> 可直接重新发送开始任务或发送停止")
                 .small()
                 .color(theme::MUTED),
         );
@@ -264,7 +264,7 @@ pub fn task_control(ui: &mut Ui, snapshot: &Snapshot, error: Option<&str>) -> Op
             selected = Some(Command::Start);
         }
         ui.label(
-            RichText::new("机器人完成流程后需发送停止才会失能; 停止后再次作业必须重新开始任务.")
+            RichText::new("机器人完成流程后可直接再次发送开始任务, 或发送停止使机器人失能; 停止后再次作业也必须重新开始任务.")
                 .small()
                 .color(theme::MUTED),
         );

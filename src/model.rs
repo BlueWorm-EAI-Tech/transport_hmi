@@ -30,7 +30,7 @@ pub enum TaskPhase {
     Running,
     /// 机器人已暂停并保持当前动作.
     Paused,
-    /// 机器人已回复执行完成, 等待车端发送停止.
+    /// 机器人已回复执行完成, 可直接重新发送开始任务, 也可发送停止使机器人失能.
     Completed,
     /// 已收到停止确认, 机器人已失能.
     Stopped,
@@ -42,7 +42,7 @@ impl TaskPhase {
             Self::NeedsStart => "未开始, 等待开始任务",
             Self::Running => "任务执行中",
             Self::Paused => "作业已暂停",
-            Self::Completed => "任务完成, 等待停止",
+            Self::Completed => "任务完成, 可重新发送或停止",
             Self::Stopped => "已停止并失能",
         }
     }
@@ -52,7 +52,7 @@ impl TaskPhase {
             Self::NeedsStart => "机器人处于锁止状态, 有效命令必须从开始任务开始.",
             Self::Running => "机器人正在自主搬运四箱, 完成后回复执行完成, 请勿重复发送开始任务.",
             Self::Paused => "机器人已暂停并保持当前动作, 可继续或停止.",
-            Self::Completed => "机器人已返回车厢并暂停, 发送停止使机器人失能.",
+            Self::Completed => "机器人已返回 INIT, 可直接重新发送开始任务, 或发送停止使机器人失能.",
             Self::Stopped => "机器人已失能并可被外力推动, 再次作业必须重新发送开始任务.",
         }
     }
@@ -211,7 +211,7 @@ impl Snapshot {
         if command != Command::Start {
             return;
         }
-        if matches!(self.phase, TaskPhase::NeedsStart | TaskPhase::Stopped) {
+        if matches!(self.phase, TaskPhase::NeedsStart | TaskPhase::Stopped | TaskPhase::Completed) {
             let now = Instant::now();
             self.phase = TaskPhase::Running;
             self.task_started_at = Some(now);
@@ -337,7 +337,7 @@ impl Snapshot {
                     TaskPhase::NeedsStart | TaskPhase::Stopped => None,
                     TaskPhase::Running => Some("任务正在执行, 无需重复发送开始任务"),
                     TaskPhase::Paused => Some("作业已暂停, 请继续或停止"),
-                    TaskPhase::Completed => Some("任务已完成, 请先发送停止"),
+                    TaskPhase::Completed => None,
                 }
             }
             Command::Stop => None,
