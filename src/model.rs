@@ -320,13 +320,13 @@ impl Snapshot {
             Command::Pause => match self.phase {
                 TaskPhase::Running => None,
                 TaskPhase::Paused => Some("作业已暂停"),
-                TaskPhase::Completed => Some("任务已完成, 请发送停止"),
+                TaskPhase::Completed => Some("任务已完成, 可重新发送开始任务"),
                 TaskPhase::NeedsStart | TaskPhase::Stopped => Some("当前没有可暂停的作业"),
             },
             Command::Resume => match self.phase {
                 TaskPhase::Paused => None,
                 TaskPhase::Running => Some("作业未处于暂停状态"),
-                TaskPhase::Completed => Some("任务已完成, 请发送停止"),
+                TaskPhase::Completed => Some("任务已完成, 可重新发送开始任务"),
                 TaskPhase::NeedsStart | TaskPhase::Stopped => Some("当前没有已确认的暂停状态"),
             },
             Command::Start => {
